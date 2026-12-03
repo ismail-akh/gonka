@@ -93,3 +93,40 @@ func CollateralKeeperWithMockAndProvider(
 
 	return k, ctx
 }
+
+// CollateralKeeperWithBankMocks builds a collateral keeper with a mock BankKeeper wired
+// into the view-bank (SpendableCoins) slot (the base harness passes nil there), so tests
+// can drive the module account balance seen by invariants / solvency checks.
+func CollateralKeeperWithBankMocks(t testing.TB) (keeper.Keeper, sdk.Context, *MockBankKeeper, *MockBookkeepingBankKeeper) {
+	ctrl := gomock.NewController(t)
+	bankViewKeeper := NewMockBankKeeper(ctrl)
+	bookkeepingBankKeeper := NewMockBookkeepingBankKeeper(ctrl)
+
+	storeKey := storetypes.NewKVStoreKey(types.StoreKey)
+
+	db := dbm.NewMemDB()
+	stateStore := store.NewCommitMultiStore(db, log.NewNopLogger(), metrics.NewNoOpMetrics())
+	stateStore.MountStoreWithDB(storeKey, storetypes.StoreTypeIAVL, db)
+	require.NoError(t, stateStore.LoadLatestVersion())
+
+	registry := codectypes.NewInterfaceRegistry()
+	cdc := codec.NewProtoCodec(registry)
+	authority := authtypes.NewModuleAddress(govtypes.ModuleName)
+
+	k := keeper.NewKeeper(
+		cdc,
+		runtime.NewKVStoreService(storeKey),
+		log.NewNopLogger(),
+		authority.String(),
+		bankViewKeeper,
+		bookkeepingBankKeeper,
+	)
+
+	ctx := sdk.NewContext(stateStore, cmtproto.Header{}, false, log.NewNopLogger())
+
+	if err := k.SetParams(ctx, types.DefaultParams()); err != nil {
+		panic(err)
+	}
+
+	return k, ctx, bankViewKeeper, bookkeepingBankKeeper
+}
